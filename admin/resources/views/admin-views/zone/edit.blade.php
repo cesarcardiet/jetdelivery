@@ -127,21 +127,18 @@
                                 <label class="input-label"
                                     for="exampleFormControlInput1">{{translate('messages.Coordinates')}}<span
                                     class="input-label-secondary" title="{{translate('messages.draw_your_zone_on_the_map')}}">{{translate('messages.draw_your_zone_on_the_map')}}</span></label>
-                                    <textarea  type="text" name="coordinates"  id="coordinates" class="form-control">
-                                        @foreach($area['coordinates'] as $key=>$coords)
-                                        <?php if(count($area['coordinates']) != $key+1) {if($key != 0) echo(','); ?>({{$coords[1]}}, {{$coords[0]}})
-                                        <?php } ?>
-                                        @endforeach
-                                    </textarea>
+                                    <input type="hidden" name="coordinates" id="coordinates">
                             </div>
 
+                            <p>Arrastra los puntos azules para ajustar la zona. Los puntos intermedios permiten agregar v&eacute;rtices. Haz clic derecho en un v&eacute;rtice para quitarlo.</p>
+                            <button type="button" id="redraw-zone" class="btn btn--reset mb-2" disabled>Dibujar de nuevo</button>
                             <div class="initial-60">
                                 <input id="pac-input" class="controls rounded initial-8" title="{{translate('messages.search_your_location_here')}}" type="text" placeholder="{{translate('messages.search_here')}}"/>
                                 <div id="map-canvas" class="h-100 m-0 p-0"></div>
                             </div>
                             <div class="btn--container mt-3 justify-content-end">
                                 <button id="reset_btn" type="reset" class="btn btn--reset">{{translate('messages.reset')}}</button>
-                                <button type="submit" class="btn btn--primary">{{translate('messages.update')}}</button>
+                                <button id="save-zone" disabled type="submit" class="btn btn--primary">{{translate('messages.update')}}</button>
                             </div>
                         </div>
                     </div>
@@ -154,60 +151,15 @@
 @endsection
 
 @push('script_2')
-<script src="https://maps.googleapis.com/maps/api/js?key={{ \App\Models\BusinessSetting::where('key', 'map_api_key')->first()->value }}&libraries=drawing,places&v=weekly"></script>
+<script src="https://maps.googleapis.com/maps/api/js?key={{ \App\Models\BusinessSetting::where('key', 'map_api_key')->first()->value }}&libraries=places&v=weekly"></script>
 <script>
     "use strict";
-    auto_grow();
-    function auto_grow() {
-        let element = document.getElementById("coordinates");
-        element.style.height = "5px";
-        element.style.height = (element.scrollHeight)+"px";
-    }
-
-    let map; // Global declaration of the map
-    let lat_longs = new Array();
-    let drawingManager;
-    let lastpolygon = null;
-    let bounds = new google.maps.LatLngBounds();
-    let polygons = [];
-
-
-    function resetMap(controlDiv) {
-        // Set CSS for the control border.
-        const controlUI = document.createElement("div");
-        controlUI.style.backgroundColor = "#fff";
-        controlUI.style.border = "2px solid #fff";
-        controlUI.style.borderRadius = "3px";
-        controlUI.style.boxShadow = "0 2px 6px rgba(0,0,0,.3)";
-        controlUI.style.cursor = "pointer";
-        controlUI.style.marginTop = "8px";
-        controlUI.style.marginBottom = "22px";
-        controlUI.style.textAlign = "center";
-        controlUI.title = "Reset map";
-        controlDiv.appendChild(controlUI);
-        // Set CSS for the control interior.
-        const controlText = document.createElement("div");
-        controlText.style.color = "rgb(25,25,25)";
-        controlText.style.fontFamily = "Roboto,Arial,sans-serif";
-        controlText.style.fontSize = "10px";
-        controlText.style.lineHeight = "16px";
-        controlText.style.paddingLeft = "2px";
-        controlText.style.paddingRight = "2px";
-        controlText.innerHTML = "X";
-        controlUI.appendChild(controlText);
-        // Setup the click event listeners: simply set the map to Chicago.
-        controlUI.addEventListener("click", () => {
-            lastpolygon.setMap(null);
-            $('#coordinates').val('');
-
-        });
-        controlUI.setAttribute("class", "reset-map-btn");
-    }
+    let map;
+    const polygons = [];
 
     async function initialize() {
         if (google.maps.importLibrary) {
             await google.maps.importLibrary("maps");
-            await google.maps.importLibrary("drawing");
             try { await google.maps.importLibrary("places"); } catch (e) {}
         }
         let myLatlng = new google.maps.LatLng({{trim(explode(' ',$zone->center)[1], 'POINT()')}}, {{trim(explode(' ',$zone->center)[0], 'POINT()')}});
@@ -225,54 +177,47 @@
             @endforeach
         ];
 
-        let zonePolygon = new google.maps.Polygon({
-            paths: polygonCoords,
-            strokeColor: "#050df2",
-            strokeOpacity: 0.8,
-            strokeWeight: 2,
-            fillOpacity: 0,
+        // The database closes the ring. Maps closes the polygon automatically.
+        const first = polygonCoords[0];
+        const last = polygonCoords[polygonCoords.length - 1];
+        if (first.lat === last.lat && first.lng === last.lng) polygonCoords.pop();
+
+        const bounds = new google.maps.LatLngBounds();
+        polygonCoords.forEach(point => bounds.extend(point));
+        map.fitBounds(bounds);
+        const zone = new google.maps.Polygon({
+            map, paths: polygonCoords, editable: true, zIndex: 2,
+            strokeColor: "#050df2", strokeWeight: 2, fillOpacity: 0
         });
-
-        zonePolygon.setMap(map);
-
-        zonePolygon.getPaths().forEach(function(path) {
-            path.forEach(function(latlng) {
-                bounds.extend(latlng);
-                map.fitBounds(bounds);
-            });
+        const path = zone.getPath();
+        const field = document.getElementById("coordinates");
+        const save = document.getElementById("save-zone");
+        const redraw = document.getElementById("redraw-zone");
+        let drawing = false;
+        function syncZone() {
+            const points = path.getArray().map(p => '(' + p.lat() + ',' + p.lng() + ')');
+            save.disabled = drawing || new Set(points).size < 3;
+            field.value = save.disabled ? '' : points.join(',');
+            redraw.disabled = drawing && points.length < 3;
+        }
+        ['insert_at', 'remove_at', 'set_at'].forEach(event => path.addListener(event, syncZone));
+        zone.addListener('contextmenu', event => {
+            if (event.vertex != null && path.getLength() > 3) path.removeAt(event.vertex);
         });
-
-
-        drawingManager = new google.maps.drawing.DrawingManager({
-            drawingMode: google.maps.drawing.OverlayType.POLYGON,
-            drawingControl: true,
-            drawingControlOptions: {
-            position: google.maps.ControlPosition.TOP_CENTER,
-            drawingModes: [google.maps.drawing.OverlayType.POLYGON]
-            },
-            polygonOptions: {
-            editable: true
-            }
+        redraw.addEventListener('click', () => {
+            drawing = !drawing;
+            zone.setEditable(!drawing);
+            zone.setOptions({clickable: !drawing});
+            map.setOptions({draggableCursor: drawing ? 'crosshair' : null});
+            if (drawing) path.clear();
+            redraw.textContent = drawing ? 'Finalizar dibujo (marca al menos 3 puntos)' : 'Dibujar de nuevo';
+            syncZone();
         });
-        drawingManager.setMap(map);
-
-        google.maps.event.addListener(drawingManager, "overlaycomplete", function(event) {
-            let newShape = event.overlay;
-            newShape.type = event.type;
+        map.addListener('click', event => {
+            if (drawing) path.push(event.latLng);
         });
-
-        google.maps.event.addListener(drawingManager, "overlaycomplete", function(event) {
-            if(lastpolygon)
-                {
-                    lastpolygon.setMap(null);
-                }
-                $('#coordinates').val(event.overlay.getPath().getArray());
-                lastpolygon = event.overlay;
-                auto_grow();
-        });
-        const resetDiv = document.createElement("div");
-        resetMap(resetDiv, lastpolygon);
-        map.controls[google.maps.ControlPosition.TOP_CENTER].push(resetDiv);
+        syncZone();
+        set_all_zones();
 
         // Create the search box and link it to the UI element.
         const input = document.getElementById("pac-input");
@@ -340,7 +285,7 @@
                 for(let i=0; i<data.length;i++)
                 {
                     polygons.push(new google.maps.Polygon({
-                        paths: data[i],
+                        paths: data[i], clickable: false,
                         strokeColor: "#FF0000",
                         strokeOpacity: 0.8,
                         strokeWeight: 2,
@@ -353,9 +298,7 @@
             },
         });
     }
-    $(document).on('ready', function(){
-        set_all_zones();
-    });
+
 
 
     $('#reset_btn').click(function(){

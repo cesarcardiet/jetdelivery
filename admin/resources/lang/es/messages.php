@@ -6403,7 +6403,7 @@
   'restaurant_status_updated' => 'Restaurante estado actualizado',
   'Chose a Business Plan from the list. So that Restaurants get more options to join the business for the growth and success.' => 'Chose a Negocio Plan from the lista. So that Restaurantes obtener more opciones to join the negocio for the growth and éxito.',
   'User_credential_does_not_match' => 'Usuario credential does not match',
-  'instant_order_is_not_available_for_now!' => 'Instant pedido is not disponible for now!',
+  'instant_order_is_not_available_for_now!' => 'Los pedidos inmediatos no están disponibles en este momento.',
   'Nutrition Details' => 'Nutrición Detalles',
   'Allergy Details' => 'Alergia Detalles',
   'restaurants_will_subscribed_untill_the_package_expired' => 'Restaurantes will subscribed untill the paquete vencido',
